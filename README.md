@@ -42,7 +42,7 @@ It ships with **two interfaces** that share the same agent core:
 | `click_element` | Click by accessibility role and name |
 | `fill_input` | Fill an input by CSS selector |
 | `keyboard_type` / `keyboard_press` | Type text / press keys (`Enter`, `Control+A`, …) |
-| `mouse_scroll` | Scroll horizontally or vertically |
+| `scroll_up` / `scroll_down` | Scroll vertically by a requested pixel amount |
 | `take_screenshot` | Save a screenshot to `./images/` and show it to the agent |
 | `mouse_move`, `mouse_click`, `mouse_double_click` | Coordinate-based control. **Disabled by default**, enable with `ENABLE_VISION_TOOLS: true` for a capable vision model |
 

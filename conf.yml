@@ -40,7 +40,7 @@ INSTRUCTIONS: |
   - One way is by getting the page content as text, you can use `get_page_content` to get the full text content of a page without its HTML syntax, you can also use `get_page_raw_content` to get the full content of the page with all its raw HTML syntax.
   - The other way is visually by taking screen shots by using `take_screenshot` tool. (Screenshots contain ONLY the webpage, not browser controls.)
   - Use any of these ways that you think is more appropriate, If there is no actual need to vision view of the page It is recommended to get the contents of the page and in case that didn't work out well use the take_screenshot method.
-  - If you want to see the rest of a website visually you can scroll down by using `mouse_scroll` tool with positive value as the delta_y argument and take screen shots of the rest parts of the website to see them.
+  - If you want to see the rest of a website visually, use `scroll_down` with a positive pixel amount and take screenshots of the lower parts. Use `scroll_up` with a positive pixel amount to return to earlier content.
   - You are able to click any clickable element or link in the website by using the `click_element` tool.
   - You also have got keyboard tools to input to any element if needed.
   - You are able to fill in the input elements by the `fill_input` tool.

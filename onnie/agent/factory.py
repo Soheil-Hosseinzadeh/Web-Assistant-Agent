@@ -9,7 +9,7 @@ from smolagents import CodeAgent, LiteLLMModel
 
 from onnie.config import get_settings
 from onnie.text_utils import extract_thinking
-from onnie.tools import attach_requested_screenshots, default_tools
+from onnie.tools import attach_requested_images, default_tools
 
 # Python modules the agent's generated code is allowed to import.
 AUTHORIZED_IMPORTS = [
@@ -107,7 +107,7 @@ def create_agent(
         verbosity_level=verbosity,
         instructions=settings.instructions,
         step_callbacks=[
-            attach_requested_screenshots,
+            attach_requested_images,
             _make_step_callback(event_queue, thinking_sink),
         ],
         executor_kwargs={

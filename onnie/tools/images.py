@@ -8,11 +8,13 @@ from pathlib import Path
 import requests
 from PIL import Image, UnidentifiedImageError
 from smolagents import tool
+from .browser import _queue_pending_image
 
 
 @tool
 def download_image(image_link: str, download_path: str) -> str:
     """Download an image from a URL to a local file.
+    The image is just downloaded, you won't be able to observe it visually. If you want to observe it visually, use the `observe_image` tool instead.
 
     Args:
         image_link: HTTP or HTTPS URL of the image to download.
@@ -44,3 +46,29 @@ def download_image(image_link: str, download_path: str) -> str:
         return f"Failed to save image: {exc}"
 
     return f"Image downloaded successfully to {destination}."
+
+
+@tool
+def observe_image(image_link: str) -> str:
+    """Visual Observe an image file, you can use this tool to observe an image from a URL.
+
+    Args:
+        image_link: HTTP or HTTPS URL of the image to observe.
+
+    Returns:
+        A description that says the image has been successfully observed or not.
+    """
+    if not image_link.startswith(("http://", "https://")):
+        return "Invalid image URL. Only HTTP and HTTPS URLs are allowed."
+
+    try:
+        response = requests.get(image_link, timeout=30)
+        response.raise_for_status()
+        image = Image.open(BytesIO(response.content))
+        image.load()
+        observed_image = image.copy()
+        _queue_pending_image(observed_image)
+
+    except Exception as exc:
+        return f"Failed to observe image: {exc}"
+    return "Image observed successfully."

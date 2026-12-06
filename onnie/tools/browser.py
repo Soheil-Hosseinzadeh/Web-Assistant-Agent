@@ -26,7 +26,7 @@ browser = None
 context = None
 page = None
 
-pending_screenshots = []
+PENDING_IMAGES = []
 ctr = 1
 
 
@@ -85,7 +85,7 @@ def _stop_browser():
             browser = None
             context = None
             page = None
-            pending_screenshots.clear()
+            PENDING_IMAGES.clear()
 
 
 def _start_browser():
@@ -171,17 +171,19 @@ def _search_for_images(query, max_results=10):
     )
 
     try:
-        # Obtain the search token.
-        search_response = page.request.get(
+        # Navigate the actual browser so image searches are visible to the
+        # user, just like _search_web.  page.request runs out-of-band and
+        # therefore never updates the headed Chromium window.
+        search_response = page.goto(
             search_url,
+            wait_until="domcontentloaded",
             timeout=60000,
-            headers={
-                "User-Agent": "Mozilla/5.0",
-            },
         )
+        _add_visual_cursor()
 
-        if not search_response.ok:
-            return f"Image search failed (HTTP {search_response.status})."
+        if search_response is None or not search_response.ok:
+            status = search_response.status if search_response is not None else "no response"
+            return f"Image search failed (HTTP {status})."
 
         token_match = re.search(
             r"vqd\s*=\s*['\"]?([^'\"&;\s]+)",
@@ -295,17 +297,17 @@ def _mouse_double_click(x, y):
     return f"Double-clicked at ({x}, {y})."
 
 
-def _mouse_scroll(x, y):
+def _scroll_page(delta_y):
     before = page.evaluate("window.scrollY")
 
-    page.mouse.wheel(x, y)
+    page.mouse.wheel(0, delta_y)
 
     page.wait_for_timeout(200)
 
     after = page.evaluate("window.scrollY")
 
     return (
-        f"Scroll requested: horizontal={x}, vertical={y}\n"
+        f"Scroll requested: {'down' if delta_y > 0 else 'up'}\n"
         f"Previous scroll position: {before}\n"
         f"Current scroll position: {after}\n"
         f"Direction: {'down' if after > before else 'up' if after < before else 'unchanged'}"
@@ -322,20 +324,40 @@ def _keyboard_press(key):
     return f"Pressed key: {key}"
 
 
-def _take_screenshot():
-    global ctr
+def _download_screenshot(screenshot_path: str = "images/screenshot_image.jpg"):
+    destination = Path(screenshot_path).expanduser()
+    if destination.exists() and destination.is_dir():
+        return "Invalid screenshot path. Provide a file path, not a directory."
 
-    Path("./images").mkdir(parents=True, exist_ok=True)
+    if not destination.suffix:
+        destination = destination.with_suffix(".jpg")
 
+    screenshot_type_by_suffix = {
+        ".jpg": "jpeg",
+        ".jpeg": "jpeg",
+        ".png": "png",
+    }
+    screenshot_type = screenshot_type_by_suffix.get(destination.suffix.lower())
+    if screenshot_type is None:
+        return "Invalid screenshot path. Use a .jpg, .jpeg, or .png file extension."
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    page.screenshot(
+        path=str(destination),
+        type=screenshot_type,
+    )
+
+    return f"Screenshot captured and saved to {destination}."
+
+
+def _observe_screenshot():
     screenshot_bytes = page.screenshot(
-        path=f"./images/{ctr}.jpg",
         type="jpeg",
     )
 
-    ctr += 1
-
     image = Image.open(BytesIO(screenshot_bytes)).convert("RGB")
-    pending_screenshots.append(image.copy())
+    PENDING_IMAGES.append(image.copy())
 
     viewport = page.evaluate("""
         () => ({
@@ -346,7 +368,7 @@ def _take_screenshot():
     """)
 
     return (
-        f"Screenshot captured successfully.\n"
+        f"Screenshot observed successfully.\n"
         f"Screenshot dimensions: {image.width}x{image.height}\n"
         f"Viewport dimensions: {viewport['width']}x{viewport['height']}\n"
         f"Device pixel ratio: {viewport['devicePixelRatio']}\n"
@@ -354,10 +376,15 @@ def _take_screenshot():
     )
 
 
-def _drain_pending_screenshots():
-    screenshots = pending_screenshots.copy()
-    pending_screenshots.clear()
-    return screenshots
+def _drain_pending_images():
+    images = PENDING_IMAGES.copy()
+    PENDING_IMAGES.clear()
+    return images
+
+
+def _queue_pending_image(image: Image.Image) -> None:
+    """Queue a fully-loaded image for attachment to the next agent step."""
+    PENDING_IMAGES.append(image)
 
 
 def _click(role, name):
@@ -557,23 +584,35 @@ def mouse_double_click(x: int, y: int) -> str:
 
 
 @tool
-def mouse_scroll(delta_x: int, delta_y: int) -> str:
+def scroll_up(amount: int) -> str:
     """
-    Scroll the page at horizonal or vertical directions.
+    Scroll the current page up by the requested number of pixels.
 
     Args:
-        delta_x: horizontal scroll. Use positive value to scroll right and negative value to scorll left.
-        delta_y: vertical scroll. Use positive value to scroll down and negative value to scorll up.
+        amount: Positive number of pixels to scroll up.
 
     Returns:
-        A string like the below one:
-
-        Scroll requested: horizontal={x}, vertical={y}
-        Previous scroll position: {before}
-        Current scroll position: {after}
-        Direction: {'down' if after > before else 'up' if after < before else 'unchanged'}
+        The previous and current vertical scroll positions.
     """
-    return _run_browser_task(_mouse_scroll, delta_x, delta_y)
+    if amount <= 0:
+        return "Scroll amount must be a positive number of pixels."
+    return _run_browser_task(_scroll_page, -amount)
+
+
+@tool
+def scroll_down(amount: int) -> str:
+    """
+    Scroll the current page down by the requested number of pixels.
+
+    Args:
+        amount: Positive number of pixels to scroll down.
+
+    Returns:
+        The previous and current vertical scroll positions.
+    """
+    if amount <= 0:
+        return "Scroll amount must be a positive number of pixels."
+    return _run_browser_task(_scroll_page, amount)
 
 
 @tool
@@ -600,15 +639,30 @@ def keyboard_press(key: str) -> str:
 
 
 @tool
-def take_screenshot() -> str:
+def download_screenshot(path: str = "images/screenshot_image.jpg") -> str:
     """
-    Capture the current page and save it as a visual observation.
+    Capture the current page and download it into the `path`, you won't be able to observe it visually. If you just want to observe it visually, use the `observe_screenshot` tool instead.
+
+    Args:
+        path: File path where the screenshot should be saved. If no extension
+            is provided, .jpg is added. Only .jpg, .jpeg, and .png are
+            supported.
 
     Returns:
         a text that confirms Screenshot captured.
     """
-    return _run_browser_task(_take_screenshot)
+    return _run_browser_task(_download_screenshot, path)
 
+
+@tool
+def observe_screenshot() -> str:
+    """
+    Capture the current page and observe it visually, you can use this tool to observe a screenshot of the current page. The screenshot won't be downloaded and saved into a file.
+
+    Returns:
+        A string describing the result of the observation.
+    """
+    return _run_browser_task(_observe_screenshot)
 
 @tool
 def click_element(role: str, name: str) -> str:
@@ -661,8 +715,8 @@ def fill_input(selector: str, value: str) -> str:
 # --------------------------------------------------
 
 
-def attach_requested_screenshots(step_log: ActionStep) -> None:
-    screenshots = _run_browser_task(_drain_pending_screenshots)
+def attach_requested_images(step_log: ActionStep) -> None:
+    screenshots = _run_browser_task(_drain_pending_images)
 
     if not screenshots:
         return
