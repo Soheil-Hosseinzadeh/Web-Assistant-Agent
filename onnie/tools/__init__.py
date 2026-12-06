@@ -2,12 +2,15 @@
 
 from onnie.tools import browser
 from onnie.tools.browser import attach_requested_screenshots
+from onnie.tools.images import download_image
 
 # Tools that work with any model.
 BASE_TOOLS = [
+    download_image,
     browser.start_browser,
     browser.stop_browser,
     browser.search_web,
+    browser.search_for_images,
     browser.open_page,
     browser.get_page_text_content,
     browser.get_page_raw_content,

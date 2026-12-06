@@ -16,6 +16,7 @@ AUTHORIZED_IMPORTS = [
     "requests",
     "bs4",
     "PIL",
+    "PIL.Image",
     "json",
     "datetime",
     "re",
@@ -23,6 +24,7 @@ AUTHORIZED_IMPORTS = [
     "pandas",
     "urllib",
     "httpx",
+    "io",
 ]
 
 
@@ -88,7 +90,9 @@ def _make_step_callback(event_queue: deque, thinking_sink: list):
     return on_step
 
 
-def create_agent(event_queue: deque, thinking_sink: list, verbosity: int = 2) -> CodeAgent:
+def create_agent(
+    event_queue: deque, thinking_sink: list, verbosity: int = 2
+) -> CodeAgent:
     """Create an independent agent/memory for one chat.
 
     event_queue   -> usage / warning events for the UI
@@ -106,6 +110,11 @@ def create_agent(event_queue: deque, thinking_sink: list, verbosity: int = 2) ->
             attach_requested_screenshots,
             _make_step_callback(event_queue, thinking_sink),
         ],
-        executor_kwargs={"timeout_seconds": settings.executor_timeout},
+        executor_kwargs={
+            "timeout_seconds": settings.executor_timeout,
+            "additional_functions": {
+                "open": open,
+            },
+        },
         additional_authorized_imports=AUTHORIZED_IMPORTS,
     )

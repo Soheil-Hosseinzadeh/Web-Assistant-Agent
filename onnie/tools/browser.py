@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
-from urllib.parse import quote_plus
+import re
+from urllib.parse import quote_plus, urlencode
 from io import BytesIO
 
 from playwright.sync_api import sync_playwright
@@ -127,22 +129,111 @@ def _search_web(query, max_results):
     current_page = page
 
     current_page.goto(
-        f"https://html.duckduckgo.com/html/?q={quote_plus(query)}",
+        f"https://duckduckgo.com/?q={quote_plus(query)}",
         wait_until="domcontentloaded",
     )
+
     _add_visual_cursor()
 
-    results = current_page.locator(".result").all()
+    current_page.wait_for_selector("[data-testid='result']")
+
+    results = current_page.locator("[data-testid='result']").all()
     output = []
 
     for result in results[:max_results]:
-        title = result.locator(".result__title").inner_text()
-        url = result.locator(".result__url").get_attribute("href")
-        snippet = result.locator(".result__snippet").inner_text()
+        title = result.locator("[data-testid='result-title-a']").inner_text()
+        url = result.locator("[data-testid='result-title-a']").get_attribute("href")
+        snippet = result.locator("[data-result='snippet']").inner_text()
 
         output.append(f"Title: {title}\nURL: {url}\nDescription: {snippet}")
 
     return "\n\n".join(output) if output else "No results found."
+
+
+def _search_for_images(query, max_results=10):
+    """Fetch structured image-search results from DuckDuckGo."""
+    _start_browser()
+
+    search_url = (
+        "https://duckduckgo.com/?"
+        + urlencode({
+            "q": query,
+            "iax": "images",
+            "ia": "images",
+        })
+    )
+
+    try:
+        # Obtain the search token.
+        search_response = page.request.get(
+            search_url,
+            timeout=60000,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+            },
+        )
+
+        if not search_response.ok:
+            return f"Image search failed (HTTP {search_response.status})."
+
+        token_match = re.search(
+            r"vqd\s*=\s*['\"]?([^'\"&;\s]+)",
+            search_response.text(),
+        )
+
+        if token_match is None:
+            return "DuckDuckGo image search did not return a search token."
+
+        # Request structured image results.
+        image_url = "https://duckduckgo.com/i.js?" + urlencode({
+            "o": "json",
+            "q": query,
+            "vqd": token_match.group(1),
+            "f": ",,,,",
+            "p": "1",
+        })
+
+        image_response = page.request.get(
+            image_url,
+            timeout=60000,
+            headers={
+                "Referer": "https://duckduckgo.com/",
+                "User-Agent": "Mozilla/5.0",
+            },
+        )
+
+        if not image_response.ok:
+            return f"Image search failed (HTTP {image_response.status})."
+
+        data = image_response.json()
+        results = data.get("results", [])
+
+        # Extract useful image metadata.
+        images = []
+
+        for result in results:
+            image = result.get("image")
+
+            if not image:
+                continue
+
+            images.append({
+                "title": result.get("title", ""),
+                "image_url": image,
+                "thumbnail_url": result.get("thumbnail", ""),
+                "source_url": result.get("url", ""),
+                "source": result.get("source", ""),
+                "width": result.get("width"),
+                "height": result.get("height"),
+            })
+
+            if len(images) >= max_results:
+                break
+
+        return images if images else "No images found."
+
+    except Exception as e:
+        return f"Image search error: {type(e).__name__}: {e}"
 
 
 def _open_page(url):
@@ -155,8 +246,10 @@ def _open_page(url):
 def _get_page_raw_content():
     return page.content()
 
+
 def _get_page_content():
     return page.locator("body").inner_text()
+
 
 def _mouse_move(x, y):
     page.mouse.move(x, y)
@@ -175,10 +268,7 @@ def _mouse_click(x, y):
 
     page.mouse.click(x, y)
 
-    return (
-        f"Click dispatched at ({x}, {y}). "
-        f"Viewport: {width}x{height}."
-    )
+    return f"Click dispatched at ({x}, {y}). " f"Viewport: {width}x{height}."
 
 
 def _mouse_double_click(x, y):
@@ -250,8 +340,9 @@ def _drain_pending_screenshots():
     pending_screenshots.clear()
     return screenshots
 
+
 def _click(role, name):
-    locator = page.get_by_role(role= role, name=name)
+    locator = page.get_by_role(role=role, name=name)
     count = locator.count()
     if count == 0:
         return f"No element found: {role} named {name}"
@@ -262,6 +353,7 @@ def _click(role, name):
         )
     locator.click()
     return f"Successfully clicked {role}: {name}"
+
 
 def _fill_input(selector: str, value: str):
     locator = page.locator(selector)
@@ -280,6 +372,7 @@ def _fill_input(selector: str, value: str):
     locator.fill(value)
 
     return f"Successfully filled '{selector}' with the provided value."
+
 
 # --------------------------------------------------
 # Browser tools
@@ -310,6 +403,57 @@ def search_web(query: str, max_results: int = 5) -> str:
     return _run_browser_task(_search_web, query, max_results)
 
 
+
+@tool
+def search_for_images(query: str, max_results: int = 10) -> list:
+    """Search DuckDuckGo Images and return image metadata.
+
+    Args:
+        query: Description of the images to search for.
+        max_results: Maximum number of image results (1-30).
+
+    Returns:
+        A list of dictionaries. Each dictionary represents one image
+        and contains the following attributes:
+
+        - title (str): Image title or description.
+        - image_url (str): URL of the original image. Use this URL
+          when downloading the image.
+        - thumbnail_url (str): URL of the image thumbnail.
+        - source_url (str): URL of the webpage hosting the image.
+        - source (str): Name of the image source or website.
+        - width (int | None): Original image width in pixels.
+        - height (int | None): Original image height in pixels.
+
+        Example output:
+        [
+            {
+                "title": "Orange Cat",
+                "image_url": "https://example.com/cat.jpg",
+                "thumbnail_url": "https://example.com/thumb.jpg",
+                "source_url": "https://example.com/cats",
+                "source": "Example Website",
+                "width": 1920,
+                "height": 1080
+            }
+        ]
+
+        Returns an empty list if no images are found.
+        Returns an error message if the search fails.
+    """
+    if not query.strip():
+        return "Image search query cannot be empty."
+
+    max_results = max(1, min(max_results, 30))
+
+    return _run_browser_task(
+        _search_for_images,
+        query.strip(),
+        max_results,
+    )
+
+
+
 @tool
 def open_page(url: str) -> str:
     """
@@ -332,6 +476,7 @@ def get_page_raw_content() -> str:
     """
     return _run_browser_task(_get_page_raw_content)
 
+
 @tool
 def get_page_text_content() -> str:
     """Get readable text from the current webpage. Without HTML syntax."""
@@ -342,8 +487,8 @@ def get_page_text_content() -> str:
 def mouse_move(x: int, y: int) -> str:
     """
     Move the mouse to the specified screen coordinates.
-    The coordinate origin begins at the top-left corner of the webpage. 
-    On the horizontal axis, positive values are to the right, and negative values are to the left. 
+    The coordinate origin begins at the top-left corner of the webpage.
+    On the horizontal axis, positive values are to the right, and negative values are to the left.
     On the vertical axis, positive values are downward, and negative values are upward.
 
     Args:
@@ -360,10 +505,10 @@ def mouse_move(x: int, y: int) -> str:
 def mouse_click(x: int, y: int) -> str:
     """
     Click at the specified browser viewport coordinates.
-    The coordinate origin begins at the top-left corner of the webpage. 
-    On the horizontal axis, positive values are to the right, and negative values are to the left. 
+    The coordinate origin begins at the top-left corner of the webpage.
+    On the horizontal axis, positive values are to the right, and negative values are to the left.
     On the vertical axis, positive values are downward, and negative values are upward.
-    
+
     Args:
         x: horizontal coordinate relative to the main frame's viewport in CSS pixels.
         y: vertical coordinate relative to the main frame's viewport in CSS pixels.
@@ -378,10 +523,10 @@ def mouse_click(x: int, y: int) -> str:
 def mouse_double_click(x: int, y: int) -> str:
     """
     Double-click at specified coordinates.
-    The coordinate origin begins at the top-left corner of the webpage. 
-    On the horizontal axis, positive values are to the right, and negative values are to the left. 
+    The coordinate origin begins at the top-left corner of the webpage.
+    On the horizontal axis, positive values are to the right, and negative values are to the left.
     On the vertical axis, positive values are downward, and negative values are upward.
-    
+
     Args:
         x: Horizontal coordinate relative to the main frame's viewport in CSS pixels.
         y: Vertical coordinate relative to the main frame's viewport in CSS pixels.
@@ -396,14 +541,14 @@ def mouse_double_click(x: int, y: int) -> str:
 def mouse_scroll(delta_x: int, delta_y: int) -> str:
     """
     Scroll the page at horizonal or vertical directions.
-    
+
     Args:
         delta_x: horizontal scroll. Use positive value to scroll right and negative value to scorll left.
         delta_y: vertical scroll. Use positive value to scroll down and negative value to scorll up.
 
     Returns:
         A string like the below one:
-        
+
         Scroll requested: horizontal={x}, vertical={y}
         Previous scroll position: {before}
         Current scroll position: {after}
@@ -467,6 +612,7 @@ def click_element(role: str, name: str) -> str:
     except Exception as e:
         return f"Failed to click {role} named '{name}': {str(e)}"
 
+
 @tool
 def fill_input(selector: str, value: str) -> str:
     """
@@ -489,6 +635,7 @@ def fill_input(selector: str, value: str) -> str:
 
     except Exception as e:
         return f"Failed to fill input '{selector}': {str(e)}"
+
 
 # --------------------------------------------------
 # Screenshot observation management

@@ -5,16 +5,44 @@ from __future__ import annotations
 import re
 
 THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+CODE_TAG_RE = re.compile(r"</?code>", re.IGNORECASE)
 
 
 def strip_think_tags(text: str) -> str:
     return THINK_TAG_RE.sub("", text or "").strip()
 
 
+def _code_action(memory_step) -> str:
+    """Return the Python action recorded by a CodeAgent, if it has one.
+
+    ``code_action`` is populated by smolagents after it has parsed the model
+    response and before the step callback runs.  Reading it rather than only
+    the raw model output matters: current smolagents versions wrap actions in
+    ``<code>`` tags, and a model may format its response differently.
+    """
+    action = getattr(memory_step, "code_action", None)
+    if action is None and isinstance(memory_step, dict):
+        action = memory_step.get("code_action")
+    return str(action).strip() if action else ""
+
+
+def _without_code_action(model_output: str, code_action: str) -> str:
+    """Keep the model's prose while leaving one canonical copy of its code."""
+    text = model_output
+    if code_action:
+        text = text.replace(code_action, "", 1)
+    text = re.sub(r"<end_code>", "", text, flags=re.IGNORECASE)
+    text = CODE_TAG_RE.sub("", text)
+    # Removing a code action can leave an otherwise empty Markdown fence.
+    return re.sub(r"```(?:python|py)?\s*```", "", text, flags=re.IGNORECASE).strip()
+
+
 def extract_thinking(memory_step) -> str:
-    """Return what the model thought and did in this step as plain text:
-    its reasoning, the thought/code it wrote, and what came back. No step
-    numbers and no headings, so steps read as one continuous flow."""
+    """Return the model's reasoning, executed Python, and step result.
+
+    The returned Markdown is shared by the GUI and CLI, so both show exactly
+    the Python action that the CodeAgent executed, including failed actions.
+    """
     parts = []
 
     msg = getattr(memory_step, "model_output_message", None)
@@ -22,15 +50,20 @@ def extract_thinking(memory_step) -> str:
     if reasoning:
         parts.append(str(reasoning).strip())
 
+    code_action = _code_action(memory_step)
+
     model_output = getattr(memory_step, "model_output", None)
     if isinstance(model_output, list):
         model_output = " ".join(str(x) for x in model_output)
     if model_output:
         text = str(model_output)
         text = re.sub(r"</?think>", "", text, flags=re.IGNORECASE)
-        text = text.replace("<end_code>", "").strip()
+        text = _without_code_action(text, code_action)
         if text:
             parts.append(text)
+
+    if code_action:
+        parts.append(f"**Executed code**\n\n```python\n{code_action}\n```")
 
     observation = getattr(memory_step, "observations", None)
     if observation:

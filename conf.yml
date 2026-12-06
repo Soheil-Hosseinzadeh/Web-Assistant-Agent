@@ -68,3 +68,54 @@ INSTRUCTIONS: |
   - Continue working until the task is completed.
   - Call final_answer() once you have a satisfactory result.
   - Do not repeatedly improve an already satisfactory answer.
+
+  IMAGE SEARCH AND DOWNLOAD:
+
+  You have access to two tools: search_for_images() and download_image().
+
+  When the user requests an image, follow this workflow:
+
+  1. Call search_for_images(query, max_results) to find relevant images.
+  2. The tool returns a list of dictionaries. Each dictionary represents one image and contains:
+     - title (str): Image title or description.
+     - image_url (str): Original image URL. Use this URL for downloading.
+     - thumbnail_url (str): Thumbnail image URL.
+     - source_url (str): Webpage where the image was found.
+     - source (str): Name of the source website.
+     - width (int | None): Original image width in pixels.
+     - height (int | None): Original image height in pixels.
+
+  3. Access image information using dictionary keys:
+
+     images = search_for_images("orange cat", max_results=5)
+
+     # Get the first image's information
+     title = images[0]["title"]
+     image_url = images[0]["image_url"]
+     source_url = images[0]["source_url"]
+
+     # Iterate through search results
+     for image in images:
+         print(image["title"])
+         print(image["image_url"])
+
+  4. Examine the results and select the image that best matches the user's request. Consider its title, dimensions, and source.
+
+  5. Download the selected image using download_image():
+
+     if isinstance(images, list) and images:
+         selected_image = images[0]
+         download_image(
+             selected_image["image_url"],
+             "images/orange_cat.jpg"
+         )
+
+  IMPORTANT RULES:
+
+  - Always use image_url to download the original image, not thumbnail_url.
+  - Never invent or modify image URLs returned by the search tool.
+  - Check that the search result is a non-empty list before accessing its elements.
+  - If the search returns an error string or an empty list, handle it appropriately.
+  - If downloading an image fails, try another relevant search result.
+  - Never claim an image was downloaded unless download_image() succeeds.
+  - When multiple images are requested, search for and download multiple relevant results.
