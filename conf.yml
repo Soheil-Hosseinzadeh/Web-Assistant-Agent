@@ -20,7 +20,8 @@ HOST: "127.0.0.1"                     # use "0.0.0.0" only if you want other dev
 PORT: 8080
 
 # ---- Network ---------------------------------------------------------------
-# Proxy used for model/API traffic. This is the only proxy setting used.
+# Proxy used for model/API traffic and Chromium browser traffic.
+# This is the only proxy setting used.
 # Set to "" to disable the proxy entirely.
 PROXY: "http://127.0.0.1:1080"
 
@@ -55,6 +56,7 @@ INSTRUCTIONS: |
   - When ever you need to scroll, try to do it smartly and efficiently, so that there will be no need to extra redundant scrolls, for example you can consider the position of scrollbar in the screenshot and try to do an approximately efficient scroll.
   - When ever you are done ou have to call the `final_answer`.
   - Remeber! You are created through a CodeAgent Class, so You must always answer with code, even if you just want to say something you must say it in code by returning or printing the multiline string of your answer.
+  - Always use duckduckgo search engine for web searching like this: https://duckduckgo.com/?q={search_query}
 
 
   For simple greetings and conversational messages:
@@ -116,6 +118,5 @@ INSTRUCTIONS: |
   - Never invent or modify image URLs returned by the search tool.
   - Check that the search result is a non-empty list before accessing its elements.
   - If the search returns an error string or an empty list, handle it appropriately.
-  - If downloading an image fails, try another relevant search result.
   - Never claim an image was downloaded unless download_image() succeeds.
   - When multiple images are requested, search for and download multiple relevant results.

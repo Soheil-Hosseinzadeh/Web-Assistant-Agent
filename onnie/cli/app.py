@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import threading
 
+from rich.live import Live
 from rich.markup import escape
+from rich.spinner import Spinner
+from rich.text import Text
 
 from onnie.chat import Chat
 from onnie.cli.keyreader import KeyReader
@@ -223,7 +226,7 @@ class CliApp:
             self.console.print(f"  {self.view.context_bar(chat.tokens)}\n")
 
     def run_background(self, chat: Chat, fn, label: str, live_enabled: bool) -> dict:
-        """Run fn in a worker thread while showing a spinner. `t` toggles the
+        """Run fn in a worker thread while showing a live view. `t` toggles the
         live thinking view, `s` / Ctrl+C stops the agent."""
         result: dict = {}
 
@@ -235,7 +238,10 @@ class CliApp:
 
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
-        live = {"open": False, "printed": 0}
+        show_thinking = False
+        printed = 0  # how many thinking chunks are already on screen
+        # One spinner for the whole run, otherwise its animation clock restarts.
+        spinner = Spinner("dots", style="bright_cyan")
         hint = (
             "  [dim]\\[t] thinking now · \\[s] stop[/]"
             if live_enabled
@@ -243,36 +249,58 @@ class CliApp:
         )
         limit = self.settings.context_length
 
-        with self.console.status(f"[bright_cyan]{label}…[/]{hint}", spinner="dots") as status:
+        def refresh_spinner() -> None:
+            spinner.update(
+                text=Text.from_markup(
+                    f"[bright_cyan]{'Stopping' if chat.stop_requested else label}…[/]"
+                    f"{hint}  [dim]{chat.tokens:,}/{limit:,} tokens[/]"
+                )
+            )
+
+        def new_live() -> Live:
+            refresh_spinner()
+            live = Live(spinner, console=self.console, refresh_per_second=12, transient=True)
+            live.start()
+            return live
+
+        def print_new_thinking() -> None:
+            """Print thinking chunks that are not on screen yet (above the spinner)."""
+            nonlocal printed
+            chunks = list(chat.pending_thinking)
+            if len(chunks) > printed:
+                text = join_thinking(chunks[printed:])
+                printed = len(chunks)
+                if text:
+                    self.view.thinking_panel(text, "THINKING NOW")
+
+        live = new_live()
+        try:
             with KeyReader() as keys:
                 while True:
                     try:
                         if not thread.is_alive():
                             break
-                        key = keys.poll(0.15)
+                        key = keys.poll(0.1)
                         if key in ("s", "S"):
                             self._request_stop(chat)
                         elif key in ("t", "T") and live_enabled:
-                            live["open"] = not live["open"]
-                            if live["open"]:
-                                live["printed"] = 0
-                                self.console.print("[dim magenta]— live thinking on —[/]")
-                            else:
-                                self.console.print("[dim magenta]— live thinking hidden —[/]")
+                            # Thinking lives in the normal terminal output, so to hide it
+                            # we clear the screen and redraw the chat without it.
+                            live.stop()
+                            show_thinking = not show_thinking
+                            self.redraw(chat)
+                            printed = 0
+                            if show_thinking:
+                                print_new_thinking()
+                            live = new_live()
                         self._show_new_warnings(chat)
-                        if live["open"]:
-                            chunks = list(chat.pending_thinking)
-                            if len(chunks) > live["printed"]:
-                                text = join_thinking(chunks[live["printed"]:])
-                                live["printed"] = len(chunks)
-                                if text:
-                                    self.view.thinking_panel(text, "THINKING NOW")
-                        status.update(
-                            f"[bright_cyan]{'Stopping' if chat.stop_requested else label}…[/]"
-                            f"{hint}  [dim]{chat.tokens:,}/{limit:,} tokens[/]"
-                        )
+                        if show_thinking:
+                            print_new_thinking()
+                        refresh_spinner()
                     except KeyboardInterrupt:
                         self._request_stop(chat)
+        finally:
+            live.stop()
         thread.join()
         self._show_new_warnings(chat)
         return result

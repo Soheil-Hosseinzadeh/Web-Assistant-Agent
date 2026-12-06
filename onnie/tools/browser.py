@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-import json
+from html import unescape
 from pathlib import Path
 import re
 from urllib.parse import quote_plus, urlencode
@@ -8,6 +8,8 @@ from io import BytesIO
 from playwright.sync_api import sync_playwright
 from smolagents import ActionStep, tool
 from PIL import Image
+
+from onnie.config import get_settings
 
 # One persistent thread for ALL Playwright operations
 browser_executor = ThreadPoolExecutor(max_workers=1)
@@ -98,7 +100,12 @@ def _start_browser():
     new_browser = None
 
     try:
-        new_browser = new_playwright.chromium.launch(headless=False)
+        launch_options = {"headless": False}
+        proxy = get_settings().proxy
+        if proxy:
+            launch_options["proxy"] = {"server": proxy}
+
+        new_browser = new_playwright.chromium.launch(**launch_options)
 
         new_context = new_browser.new_context(
             viewport={"width": 1280, "height": 720},
@@ -188,7 +195,9 @@ def _search_for_images(query, max_results=10):
         image_url = "https://duckduckgo.com/i.js?" + urlencode({
             "o": "json",
             "q": query,
-            "vqd": token_match.group(1),
+            # DuckDuckGo occasionally HTML-escapes the token in the search
+            # response.  Decode it before urlencode() encodes it for the API.
+            "vqd": unescape(token_match.group(1)),
             "f": ",,,,",
             "p": "1",
         })
@@ -197,8 +206,10 @@ def _search_for_images(query, max_results=10):
             image_url,
             timeout=60000,
             headers={
+                "Accept": "application/json, text/javascript, */*; q=0.01",
                 "Referer": "https://duckduckgo.com/",
                 "User-Agent": "Mozilla/5.0",
+                "X-Requested-With": "XMLHttpRequest",
             },
         )
 
@@ -206,31 +217,39 @@ def _search_for_images(query, max_results=10):
             return f"Image search failed (HTTP {image_response.status})."
 
         data = image_response.json()
+        if not isinstance(data, dict):
+            return "Image search returned an unexpected response."
+
         results = data.get("results", [])
+        if not isinstance(results, list):
+            return "Image search returned an unexpected response."
 
         # Extract useful image metadata.
         images = []
 
         for result in results:
+            if not isinstance(result, dict):
+                continue
+
             image = result.get("image")
 
-            if not image:
+            if not isinstance(image, str) or not image:
                 continue
 
             images.append({
-                "title": result.get("title", ""),
+                "title": result.get("title") if isinstance(result.get("title"), str) else "",
                 "image_url": image,
-                "thumbnail_url": result.get("thumbnail", ""),
-                "source_url": result.get("url", ""),
-                "source": result.get("source", ""),
-                "width": result.get("width"),
-                "height": result.get("height"),
+                "thumbnail_url": result.get("thumbnail") if isinstance(result.get("thumbnail"), str) else "",
+                "source_url": result.get("url") if isinstance(result.get("url"), str) else "",
+                "source": result.get("source") if isinstance(result.get("source"), str) else "",
+                "width": result.get("width") if isinstance(result.get("width"), int) else None,
+                "height": result.get("height") if isinstance(result.get("height"), int) else None,
             })
 
             if len(images) >= max_results:
                 break
 
-        return images if images else "No images found."
+        return images
 
     except Exception as e:
         return f"Image search error: {type(e).__name__}: {e}"

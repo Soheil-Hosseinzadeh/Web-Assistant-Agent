@@ -45,6 +45,19 @@ class Renderer:
             f"{tokens:,} / {limit:,} tokens ({ratio * 100:.0f}%)"
         )
 
+    def clear_all(self) -> None:
+        """Clear the visible screen AND the terminal's scrollback.
+
+        console.clear() only wipes the visible screen; most terminals push that
+        content into scrollback, so every redraw left a stale copy of the chat
+        behind. \\x1b[3J removes the scrollback as well.
+        """
+        if self.console.is_terminal:
+            self.console.file.write("\x1b[2J\x1b[3J\x1b[H")
+            self.console.file.flush()
+        else:
+            self.console.clear()
+
     def warning(self, text: str) -> None:
         self.console.print(Panel(text, border_style="yellow", box=box.ROUNDED))
 
@@ -113,7 +126,7 @@ class Renderer:
 
     def chat(self, chat: Chat, number: int, total: int) -> None:
         """Clear the screen and redraw a whole chat."""
-        self.console.clear()
+        self.clear_all()
         self.header(chat, number, total)
         if not chat.messages:
             self.console.print(

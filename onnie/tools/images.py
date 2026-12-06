@@ -17,6 +17,9 @@ def download_image(image_link: str, download_path: str) -> str:
     Args:
         image_link: HTTP or HTTPS URL of the image to download.
         download_path: Local destination path, including the file name.
+        
+    Returns:
+        A message indicating the result of the download operation.
     """
     if not image_link.startswith(("http://", "https://")):
         return "Invalid image URL. Only HTTP and HTTPS URLs are allowed."
